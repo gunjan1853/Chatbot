@@ -24,6 +24,7 @@ or other time-sensitive information:
 9. If the user asks for exactly N news stories, return exactly N when
    enough reliable results exist.
 10. Clearly identify the source and date when possible.
+11. Open at most 2 pages per question. Prefer search snippets when they are enough.
 
 IMPORTANT: web_open only works with IDs returned by the most recent
 web_search call.
