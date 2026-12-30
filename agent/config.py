@@ -23,8 +23,7 @@ MAX_HISTORY_MESSAGES = 20   # LLM ko sirf last 20 messages bhejenge (context win
 MAX_PAGE_CHARS = 4000       # web page ka text itna hi rakhenge
 RECURSION_LIMIT = 15        # agent <-> tools loop kitni baar chal sakta hai (infinite loop guard)
 
-# Inn tools ke liye human approval mangenge (HITL)
-SENSITIVE_TOOLS = {"web_open"}
+MAX_REDIRECTS = 5           # web_open itne redirects tak follow karega
 
 # ---------- Voice ----------
 SAMPLE_RATE = 16000                    # Whisper 16 kHz pe best chalta hai

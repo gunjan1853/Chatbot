@@ -1,12 +1,8 @@
 langgraph
-langchain
+langgraph-checkpoint-sqlite
+langchain-core
 langchain-groq
 python-dotenv
 ddgs
 requests
-langsmith
 pytest
-sounddevice
-numpy
-pyttsx3
-groq

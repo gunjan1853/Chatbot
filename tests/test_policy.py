@@ -16,6 +16,8 @@ from agent.policy import check_url
         ("file:///etc/passwd", "block"),                        # file scheme
         ("http://localhost:8000", "block"),                     # local
         ("http://192.168.1.1/admin", "block"),                  # private IP
+        ("https://localhost./", "block"),                       # trailing dot trick
+        ("https://[abc", "block"),                              # malformed, crash nahi
         ("https://example.com", "allow"),                       # unknown, default allow
     ],
 )

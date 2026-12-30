@@ -1,26 +1,28 @@
 # Tool-Calling AI Agent (LangGraph)
 
 A command-line AI agent built with **LangGraph** and **Groq** (`openai/gpt-oss-120b`).
-It can do math, search the web, and open web pages. Sensitive actions require
-**human approval** before they run, and conversations are **persisted in SQLite**.
+It can do math, search the web, and open web pages. A safety policy blocks unsafe
+URLs and asks for **human approval** on risky ones, and conversations are
+**persisted in SQLite**.
 
 ## Features
 
 - **LangGraph state graph**: an `agent` node (LLM) and a `tools` node connected in a ReAct-style loop
 - **Tool calling**: `calculator`, `web_search` (DuckDuckGo), `web_open`
-- **Human-in-the-loop (HITL)**: sensitive tools pause the graph with `interrupt()` and resume after you approve or reject
+- **Human-in-the-loop (HITL)**: risky URLs pause the graph with `interrupt()` and resume after you approve or reject
+- **URL safety policy**: every `web_open` call is allowed, blocked or sent for approval; redirects are checked again and private network addresses are refused
 - **Persistent memory**: SQLite checkpointer, with conversations stored per `thread_id`
 - **Safe calculator**: evaluates math via the `ast` module, never `eval()`
 - **Loop guard**: `recursion_limit` stops runaway agent-tool loops
 - **History trimming**: only the last N messages are sent to the LLM to save context
-- **Tests**: pytest suite for the calculator tool
+- **Tests**: pytest suite for the calculator, URL policy, `web_open`, graph flow and thread ownership (no network or API key needed)
 
 ## How it works
 
 ```mermaid
 flowchart LR
     S([START]) --> A[agent node<br/>LLM call]
-    A -- tool calls requested --> T[tools node<br/>approval + execution]
+    A -- tool calls requested --> T[tools node<br/>policy check + execution]
     T --> A
     A -- final answer --> E([END])
 ```
@@ -28,8 +30,8 @@ flowchart LR
 1. The user message enters the graph's **state** (a list of messages).
 2. The **agent node** sends the trimmed history to the LLM.
 3. If the LLM requests tools, a **conditional edge** routes to the **tools node**.
-4. For tools listed in `SENSITIVE_TOOLS`, the node calls `interrupt()` and the graph pauses.
-5. The CLI asks you to `approve` or `reject`, then resumes with `Command(resume=...)`.
+4. The tools node checks each call against `agent/policy.py`: `allow` runs it, `block` refuses it, and `ask` calls `interrupt()` so the graph pauses.
+5. For `ask`, the CLI asks you to `approve` or `reject`, then resumes with `Command(resume=...)`.
 6. Tool results go back to the agent, which loops until it produces a final answer.
 7. After every step, the state is checkpointed to SQLite, so memory survives restarts.
 
@@ -43,7 +45,7 @@ Python, LangGraph, LangChain Core, langchain-groq, Groq API, SQLite, DuckDuckGo 
 
 ```bash
 git clone <your-repo-url>
-cd toolcall-agent
+cd <repo-folder>
 
 python -m venv venv
 # Windows (PowerShell):
@@ -82,10 +84,11 @@ You: What is (23 * 47) ** 2?
 AI:
 (23 * 47) ** 2 = 1,168,561
 
-You: Open https://example.com and summarize it
+You: Open http://example.com and summarize it
 
 ⚠️  Human approval required
-Agent wants to run web_open({'url': 'https://example.com'})
+Reason: unencrypted http connection
+Agent wants to run web_open({'url': 'http://example.com'})
 Approve? (approve/reject): approve
 
 AI:
@@ -93,7 +96,11 @@ The page is a placeholder domain used for documentation examples...
 ```
 
 Type `exit` or `quit` to leave. Your conversation is saved, so the next run
-continues from where you stopped.
+continues from where you stopped. To start or resume a separate conversation:
+
+```bash
+python main.py --thread my-topic
+```
 
 ## Tools
 
@@ -101,7 +108,7 @@ continues from where you stopped.
 |---|---|---|
 | `calculator` | Safely evaluates math expressions (`+ - * / ** % //`) | No |
 | `web_search` | DuckDuckGo search, returns top 5 results | No |
-| `web_open` | Fetches a URL and returns readable text (truncated) | **Yes** |
+| `web_open` | Fetches a URL and returns readable text (truncated) | Only for risky URLs |
 
 ## Project structure
 
@@ -109,17 +116,17 @@ continues from where you stopped.
 toolcall-agent/
 ├── main.py                 # CLI entry point, handles interrupt/resume loop
 ├── agent/
-│   ├── config.py           # settings and environment variables
-│   ├── prompts.py          # system prompt
-│   ├── graph.py            # LangGraph: state, nodes, edges, checkpointer
-│   └── tools/
-│       ├── __init__.py     # TOOLS list and TOOLS_BY_NAME registry
-│       ├── calculator.py
-│       ├── web_search.py
-│       └── web_open.py
-├── data/                   # chat_memory.db is created here (git-ignored)
+│   ├── config.py           # settings, URL lists and environment variables
+│   ├── graph.py            # LangGraph: nodes, edges, checkpointer
+│   ├── policy.py           # URL safety policy: allow / ask / block
+│   ├── state.py            # graph state
+│   ├── prompts/system.py   # system prompt
+│   └── tools/              # calculator, web_search, web_open
+├── memory/                 # user and thread ownership; long-term memory (in progress)
+│   ├── schema.sql
+│   └── service.py
+├── data/                   # SQLite files are created here (git-ignored)
 ├── tests/
-│   └── test_calculator.py
 ├── requirements.txt
 └── .env.example
 ```
@@ -135,7 +142,9 @@ All settings live in `agent/config.py`:
 | `MAX_HISTORY_MESSAGES` | `20` | Messages sent to the LLM per call |
 | `MAX_PAGE_CHARS` | `4000` | Max characters returned by `web_open` |
 | `RECURSION_LIMIT` | `15` | Max graph steps per turn (loop guard) |
-| `SENSITIVE_TOOLS` | `{"web_open"}` | Tools that require human approval |
+| `MAX_REDIRECTS` | `5` | Redirects `web_open` will follow |
+| `UNKNOWN_DOMAIN_ACTION` | `"allow"` | Set to `"ask"` to approve every unlisted domain |
+| `ALWAYS_ASK_TOOLS` | empty | Tools that always require human approval |
 
 ## Adding a new tool
 
@@ -151,7 +160,7 @@ All settings live in `agent/config.py`:
 ```
 
 2. Register it in `agent/tools/__init__.py` by adding it to the `TOOLS` list.
-3. If it needs human approval, add its name to `SENSITIVE_TOOLS` in `agent/config.py`.
+3. If it needs human approval, add its name to `ALWAYS_ASK_TOOLS` in `agent/config.py`.
 4. Add a test in `tests/`.
 
 ## Running tests
@@ -162,7 +171,7 @@ pytest
 
 ## Resetting memory
 
-Delete `data/chat_memory.db`, or change `thread_id` in `main.py`.
+Delete `data/chat_memory.db`, or start a new conversation with `--thread <name>`.
 
 ## Troubleshooting
 
@@ -176,9 +185,9 @@ Delete `data/chat_memory.db`, or change `thread_id` in `main.py`.
 ## Roadmap
 
 - [x] Migrate from a manual agent loop to LangGraph
-- [x] Human-in-the-loop approval for sensitive tools
+- [x] Human-in-the-loop approval for risky URLs
 - [x] Persistent memory via SQLite checkpointer
 - [ ] Streaming responses (`graph.stream`)
 - [ ] More tools (file reader, code runner)
 - [ ] Web UI (FastAPI / Streamlit)
-- [ ] Long-term memory (embeddings / vector DB)
+- [ ] Long-term memory (schema and thread ownership done; fact extraction and recall pending)

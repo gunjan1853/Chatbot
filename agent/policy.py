@@ -19,11 +19,15 @@ def _matches(host: str, domains: set[str]) -> bool:
 
 def check_url(url: str) -> tuple[str, str]:
     """URL ko check karke ("allow" | "ask" | "block", reason) return karta hai."""
-    parsed = urlparse(url.strip())
+    try:
+        parsed = urlparse(url.strip())
+        hostname = parsed.hostname
+    except ValueError:  # jaise "https://[abc": crash hone ke bajaye block karo
+        return "block", "malformed URL"
 
     # hostname use karo, netloc nahi: "https://wikipedia.org@evil.com" ka
     # asli host evil.com hai, aur hostname wahi dega (userinfo wala trick fail).
-    host = (parsed.hostname or "").lower()
+    host = (hostname or "").lower().rstrip(".")  # "localhost." bhi localhost hi hai
     path = parsed.path.lower()
 
     # ---------- 1) BLOCK: kabhi nahi chalega ----------
